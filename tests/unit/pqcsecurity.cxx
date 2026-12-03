@@ -23,6 +23,16 @@
 #include <rfb/PQCAlgorithm.h>
 #include <rfb/PQCSignature.h>
 #include <rfb/PQCKeyStore.h>
+#ifndef WIN32
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <dirent.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <string>
+#include <vector>
+#endif
 #endif
 
 // Test that PQC security type constants are defined correctly
@@ -303,6 +313,161 @@ TEST(PQCSignature, Fingerprint) {
   // Fingerprint format: xx:xx:xx:...:xx (32 bytes = 95 chars)
   EXPECT_EQ(fp.length(), 95u);
 }
+
+#ifndef WIN32
+
+// --- PQCKeyStore persistence tests ---
+
+namespace {
+
+class PQCKeyStoreFile : public ::testing::Test {
+protected:
+  void SetUp() override {
+    char tmpl[] = "/tmp/pqckeystore-test-XXXXXX";
+    ASSERT_NE(mkdtemp(tmpl), nullptr);
+    dir = tmpl;
+    keyPath = dir + "/pqc_signing_key";
+  }
+
+  void TearDown() override {
+    DIR* d = opendir(dir.c_str());
+    if (d) {
+      struct dirent* e;
+      while ((e = readdir(d)) != nullptr) {
+        if (strcmp(e->d_name, ".") && strcmp(e->d_name, ".."))
+          unlink((dir + "/" + e->d_name).c_str());
+      }
+      closedir(d);
+    }
+    rmdir(dir.c_str());
+  }
+
+  std::vector<std::string> listDir() {
+    std::vector<std::string> names;
+    DIR* d = opendir(dir.c_str());
+    if (!d)
+      return names;
+    struct dirent* e;
+    while ((e = readdir(d)) != nullptr) {
+      if (strcmp(e->d_name, ".") && strcmp(e->d_name, ".."))
+        names.push_back(e->d_name);
+    }
+    closedir(d);
+    return names;
+  }
+
+  std::vector<uint8_t> readFile() {
+    std::vector<uint8_t> data;
+    FILE* f = fopen(keyPath.c_str(), "rb");
+    if (!f)
+      return data;
+    int c;
+    while ((c = fgetc(f)) != EOF)
+      data.push_back((uint8_t)c);
+    fclose(f);
+    return data;
+  }
+
+  void writeFile(const std::vector<uint8_t>& data) {
+    FILE* f = fopen(keyPath.c_str(), "wb");
+    ASSERT_NE(f, nullptr);
+    ASSERT_EQ(fwrite(data.data(), 1, data.size(), f), data.size());
+    ASSERT_EQ(fclose(f), 0);
+  }
+
+  std::string dir;
+  std::string keyPath;
+};
+
+}
+
+TEST_F(PQCKeyStoreFile, SavedOwnerOnlyAndReloads) {
+  rfb::PQCKeyStore ks1;
+  ASSERT_TRUE(ks1.loadOrGenerate(keyPath.c_str(), rfb::pqdsaAlgMLDSA65));
+
+  struct stat st;
+  ASSERT_EQ(stat(keyPath.c_str(), &st), 0);
+  EXPECT_EQ(st.st_mode & 0777, 0600u);
+
+  // Only the final key file remains: no leftover temporary files
+  std::vector<std::string> names = listDir();
+  ASSERT_EQ(names.size(), 1u);
+  EXPECT_EQ(names[0], "pqc_signing_key");
+
+  rfb::PQCKeyStore ks2;
+  ASSERT_TRUE(ks2.loadOrGenerate(keyPath.c_str(), rfb::pqdsaAlgMLDSA65));
+  EXPECT_EQ(ks1.computeFingerprint(), ks2.computeFingerprint());
+}
+
+TEST_F(PQCKeyStoreFile, ReplacesPermissiveExistingFile) {
+  // A pre-existing world-readable file must not keep its mode
+  writeFile(std::vector<uint8_t>(16, 0));
+  ASSERT_EQ(chmod(keyPath.c_str(), 0644), 0);
+
+  rfb::PQCKeyStore ks;
+  ASSERT_TRUE(ks.loadOrGenerate(keyPath.c_str(), rfb::pqdsaAlgMLDSA65));
+
+  struct stat st;
+  ASSERT_EQ(stat(keyPath.c_str(), &st), 0);
+  EXPECT_EQ(st.st_mode & 0777, 0600u);
+}
+
+TEST_F(PQCKeyStoreFile, RejectsMalformedSecretKeyLength) {
+  rfb::PQCKeyStore orig;
+  ASSERT_TRUE(orig.loadOrGenerate(keyPath.c_str(), rfb::pqdsaAlgMLDSA65));
+  size_t skLen = orig.getSecretKeyLen();
+  std::vector<uint8_t> good = readFile();
+  ASSERT_EQ(good.size(), 4 + 1 + 1 + 4 + orig.getPublicKeyLen() + 4 + skLen);
+  size_t skLenOff = 4 + 1 + 1 + 4 + orig.getPublicKeyLen();
+
+  const uint32_t badLens[] = { 0, 1, (uint32_t)skLen - 1,
+                               (uint32_t)skLen + 1 };
+  for (uint32_t badLen : badLens) {
+    std::vector<uint8_t> bad(good.begin(), good.begin() + skLenOff);
+    bad.insert(bad.end(), (const uint8_t*)&badLen,
+               (const uint8_t*)&badLen + 4);
+    bad.insert(bad.end(), badLen, 0x41);
+    writeFile(bad);
+
+    // The malformed file must not be accepted; a fresh, correctly sized
+    // key is generated instead.
+    rfb::PQCKeyStore ks;
+    ASSERT_TRUE(ks.loadOrGenerate(keyPath.c_str(), rfb::pqdsaAlgMLDSA65));
+    EXPECT_EQ(ks.getSecretKeyLen(), skLen) << "badLen=" << badLen;
+    EXPECT_NE(ks.computeFingerprint(), orig.computeFingerprint());
+
+    const uint8_t msg[] = "msg";
+    uint8_t* sig = nullptr;
+    size_t sigLen = 0;
+    ASSERT_TRUE(ks.sign(msg, sizeof(msg), &sig, &sigLen));
+    EXPECT_TRUE(rfb::PQCKeyStore::verify(rfb::pqdsaAlgMLDSA65,
+                                         ks.getPublicKey(),
+                                         ks.getPublicKeyLen(),
+                                         msg, sizeof(msg), sig, sigLen));
+    delete[] sig;
+  }
+}
+
+TEST_F(PQCKeyStoreFile, FailedSaveKeepsExistingKey) {
+  rfb::PQCKeyStore orig;
+  ASSERT_TRUE(orig.loadOrGenerate(keyPath.c_str(), rfb::pqdsaAlgMLDSA65));
+  std::vector<uint8_t> before = readFile();
+
+  if (geteuid() == 0)
+    GTEST_SKIP() << "directory permissions are not enforced for root";
+
+  // Make the directory read-only so the temporary file cannot be created
+  ASSERT_EQ(chmod(dir.c_str(), 0500), 0);
+  rfb::PQCKeyStore ks;
+  // Different algorithm forces regeneration + save, which must fail cleanly
+  EXPECT_TRUE(ks.loadOrGenerate(keyPath.c_str(), rfb::pqdsaAlgMLDSA87));
+  ASSERT_EQ(chmod(dir.c_str(), 0700), 0);
+
+  EXPECT_EQ(readFile(), before);
+  EXPECT_EQ(listDir().size(), 1u);
+}
+
+#endif // !WIN32
 
 #endif // HAVE_LIBOQS
 

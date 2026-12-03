@@ -104,6 +104,10 @@ if(OQS_FOUND)
                               CSecurityPQKEM.cxx SSecurityPQKEM.cxx)
   target_include_directories(rfb SYSTEM PUBLIC ${OQS_INCLUDE_DIRS})
   target_link_libraries(rfb ${OQS_LIBRARIES})
+  if(WIN32)
+    # PQCKeyStore uses ConvertStringSecurityDescriptorToSecurityDescriptorA
+    target_link_libraries(rfb advapi32)
+  endif()
 endif()
 
 if(UNIX)

@@ -198,3 +198,9 @@ See individual source files for complete copyright and license details.
 - [TigerVNC](https://github.com/TigerVNC/tigervnc) -- the upstream project this fork is based on
 - [Open Quantum Safe](https://openquantumsafe.org/) -- liboqs post-quantum cryptography library
 - [NIST](https://csrc.nist.gov/projects/post-quantum-cryptography) -- ML-KEM (FIPS 203) and ML-DSA (FIPS 204) standards
+
+### Security Reports
+
+Thanks to the following people for responsibly reporting security issues:
+
+- Liheng Ji -- ML-DSA signing-key storage and validation issues in `PQCKeyStore` (key-file permissions, atomic saves, and secret-key length checks)

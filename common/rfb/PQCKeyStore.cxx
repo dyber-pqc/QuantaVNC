@@ -23,8 +23,18 @@
 #include <stdio.h>
 #include <errno.h>
 
-#ifndef WIN32
+#include <string>
+#include <vector>
+
+#ifdef WIN32
+#include <windows.h>
+#include <sddl.h>
+#else
+#include <sys/types.h>
 #include <sys/stat.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <stdlib.h>
 #endif
 
 #include <oqs/oqs.h>
@@ -38,6 +48,81 @@
 using namespace rfb;
 
 static core::LogWriter vlog("PQCKeyStore");
+
+// Look up the exact public/secret key sizes liboqs requires for a DSA
+// algorithm. Returns false if the algorithm is unknown or unavailable.
+static bool expectedKeyLengths(uint8_t dsaAlg, size_t* pkLen, size_t* skLen)
+{
+  const char* oqsName = pqdsaAlgOQSName(dsaAlg);
+  if (!oqsName)
+    return false;
+
+  OQS_SIG* sig = OQS_SIG_new(oqsName);
+  if (!sig)
+    return false;
+
+  *pkLen = sig->length_public_key;
+  *skLen = sig->length_secret_key;
+  OQS_SIG_free(sig);
+  return true;
+}
+
+#ifdef WIN32
+
+static bool writeAll(HANDLE h, const void* data, size_t len)
+{
+  const uint8_t* p = (const uint8_t*)data;
+  while (len > 0) {
+    DWORD chunk = len > 0x40000000 ? 0x40000000 : (DWORD)len;
+    DWORD written = 0;
+    if (!WriteFile(h, p, chunk, &written, nullptr) || written == 0)
+      return false;
+    p += written;
+    len -= written;
+  }
+  return true;
+}
+
+#else
+
+static bool writeAll(int fd, const void* data, size_t len)
+{
+  const uint8_t* p = (const uint8_t*)data;
+  while (len > 0) {
+    ssize_t n = write(fd, p, len);
+    if (n < 0) {
+      if (errno == EINTR)
+        continue;
+      return false;
+    }
+    if (n == 0)
+      return false;
+    p += n;
+    len -= (size_t)n;
+  }
+  return true;
+}
+
+// Best-effort flush of the directory entry so the rename is durable.
+static void syncParentDir(const std::string& path)
+{
+  std::string dir;
+  size_t slash = path.rfind('/');
+  if (slash == std::string::npos)
+    dir = ".";
+  else if (slash == 0)
+    dir = "/";
+  else
+    dir = path.substr(0, slash);
+
+  int dfd = open(dir.c_str(), O_RDONLY);
+  if (dfd < 0)
+    return;
+  fsync(dfd);
+  close(dfd);
+}
+
+#endif
 
 PQCKeyStore::PQCKeyStore()
   : pubKey(nullptr), secKey(nullptr),
@@ -133,9 +218,20 @@ bool PQCKeyStore::generateKeypair(uint8_t dsaAlg)
 
 bool PQCKeyStore::loadFromFile(const char* path)
 {
+  if (!path || path[0] == '\0')
+    return false;
+
   FILE* f = fopen(path, "rb");
   if (!f)
     return false;
+
+#ifndef WIN32
+  struct stat st;
+  if (fstat(fileno(f), &st) == 0 && (st.st_mode & (S_IRWXG | S_IRWXO)))
+    vlog.error("Signing key file %s is accessible by other users "
+               "(mode %03o); it should be 0600", path,
+               (unsigned)(st.st_mode & 0777));
+#endif
 
   // Read and verify header
   uint32_t magic;
@@ -154,7 +250,19 @@ bool PQCKeyStore::loadFromFile(const char* path)
     fclose(f);
     return false;
   }
-  if (fread(&pkLen, 4, 1, f) != 1 || pkLen > 65536) {
+
+  // The stored key sizes must exactly match what liboqs expects for the
+  // algorithm, otherwise later fixed-size OQS calls would read out of
+  // bounds of the allocated key buffers.
+  size_t expectedPkLen, expectedSkLen;
+  if (!expectedKeyLengths(algId, &expectedPkLen, &expectedSkLen)) {
+    vlog.error("Signing key file %s uses an unknown algorithm", path);
+    fclose(f);
+    return false;
+  }
+
+  if (fread(&pkLen, 4, 1, f) != 1 || pkLen != expectedPkLen) {
+    vlog.error("Signing key file %s has an invalid public key length", path);
     fclose(f);
     return false;
   }
@@ -167,7 +275,8 @@ bool PQCKeyStore::loadFromFile(const char* path)
     return false;
   }
 
-  if (fread(&skLen, 4, 1, f) != 1 || skLen > 65536) {
+  if (fread(&skLen, 4, 1, f) != 1 || skLen != expectedSkLen) {
+    vlog.error("Signing key file %s has an invalid secret key length", path);
     fclose(f);
     cleanup();
     return false;
@@ -181,39 +290,137 @@ bool PQCKeyStore::loadFromFile(const char* path)
     return false;
   }
 
+  // Reject trailing garbage
+  if (fgetc(f) != EOF) {
+    vlog.error("Signing key file %s has unexpected trailing data", path);
+    fclose(f);
+    cleanup();
+    return false;
+  }
+
   fclose(f);
   algorithm = algId;
   loaded = true;
   return true;
 }
 
+// Writes the keypair atomically: the data goes to a new, uniquely named
+// temporary file in the same directory that is created owner-only from the
+// very first open, every write/flush/close is checked, and only then is the
+// temporary file renamed over the destination. Any failure leaves the
+// previous key file untouched and removes the temporary file.
 bool PQCKeyStore::saveToFile(const char* path)
 {
-  FILE* f = fopen(path, "wb");
-  if (!f)
+  if (!loaded || !pubKey || !secKey || !path || path[0] == '\0')
     return false;
-
-#ifndef WIN32
-  // Set restrictive permissions (owner-only read/write)
-  chmod(path, 0600);
-#endif
 
   uint32_t magic = MAGIC;
   uint8_t version = VERSION;
   uint32_t pkLen = (uint32_t)pubKeyLen;
   uint32_t skLen = (uint32_t)secKeyLen;
 
-  bool ok = true;
-  ok = ok && fwrite(&magic, 4, 1, f) == 1;
-  ok = ok && fwrite(&version, 1, 1, f) == 1;
-  ok = ok && fwrite(&algorithm, 1, 1, f) == 1;
-  ok = ok && fwrite(&pkLen, 4, 1, f) == 1;
-  ok = ok && fwrite(pubKey, 1, pubKeyLen, f) == pubKeyLen;
-  ok = ok && fwrite(&skLen, 4, 1, f) == 1;
-  ok = ok && fwrite(secKey, 1, secKeyLen, f) == secKeyLen;
+#ifdef WIN32
+  // Owner-only, non-inherited DACL applied at creation time
+  PSECURITY_DESCRIPTOR sd = nullptr;
+  if (!ConvertStringSecurityDescriptorToSecurityDescriptorA(
+        "D:P(A;;FA;;;OW)", SDDL_REVISION_1, &sd, nullptr)) {
+    vlog.error("Failed to build security descriptor for signing key");
+    return false;
+  }
+  SECURITY_ATTRIBUTES sa;
+  sa.nLength = sizeof(sa);
+  sa.lpSecurityDescriptor = sd;
+  sa.bInheritHandle = FALSE;
 
-  fclose(f);
-  return ok;
+  std::string tmpPath;
+  HANDLE h = INVALID_HANDLE_VALUE;
+  for (int attempt = 0; attempt < 100; attempt++) {
+    char suffix[64];
+    snprintf(suffix, sizeof(suffix), ".tmp%lu.%lu.%d",
+             (unsigned long)GetCurrentProcessId(),
+             (unsigned long)GetTickCount(), attempt);
+    tmpPath = std::string(path) + suffix;
+    // CREATE_NEW fails if the name exists; share mode 0 prevents any
+    // other handle from being opened while we write.
+    h = CreateFileA(tmpPath.c_str(), GENERIC_WRITE, 0, &sa, CREATE_NEW,
+                    FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h != INVALID_HANDLE_VALUE || GetLastError() != ERROR_FILE_EXISTS)
+      break;
+  }
+  LocalFree(sd);
+
+  if (h == INVALID_HANDLE_VALUE) {
+    vlog.error("Failed to create temporary signing key file for %s", path);
+    return false;
+  }
+
+  bool ok = true;
+  ok = ok && writeAll(h, &magic, 4);
+  ok = ok && writeAll(h, &version, 1);
+  ok = ok && writeAll(h, &algorithm, 1);
+  ok = ok && writeAll(h, &pkLen, 4);
+  ok = ok && writeAll(h, pubKey, pubKeyLen);
+  ok = ok && writeAll(h, &skLen, 4);
+  ok = ok && writeAll(h, secKey, secKeyLen);
+  ok = ok && FlushFileBuffers(h);
+  if (!CloseHandle(h))
+    ok = false;
+
+  ok = ok && MoveFileExA(tmpPath.c_str(), path,
+                         MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+  if (!ok) {
+    vlog.error("Failed to write signing key file %s", path);
+    DeleteFileA(tmpPath.c_str());
+    return false;
+  }
+  return true;
+#else
+  std::string tmpl = std::string(path) + ".XXXXXX";
+  std::vector<char> tmpPath(tmpl.begin(), tmpl.end());
+  tmpPath.push_back('\0');
+
+  // mkstemp() creates the file with O_EXCL and mode 0600, so no other
+  // user can ever obtain a descriptor to it.
+  int fd = mkstemp(tmpPath.data());
+  if (fd < 0) {
+    vlog.error("Failed to create temporary signing key file for %s: %s",
+               path, strerror(errno));
+    return false;
+  }
+
+  bool ok = true;
+
+  // Enforce and verify owner-only permissions before any secret is written
+  struct stat st;
+  if (fchmod(fd, S_IRUSR | S_IWUSR) != 0 || fstat(fd, &st) != 0 ||
+      (st.st_mode & (S_IRWXG | S_IRWXO)) != 0 || st.st_uid != geteuid()) {
+    vlog.error("Failed to restrict permissions on signing key file for %s",
+               path);
+    ok = false;
+  }
+
+  ok = ok && writeAll(fd, &magic, 4);
+  ok = ok && writeAll(fd, &version, 1);
+  ok = ok && writeAll(fd, &algorithm, 1);
+  ok = ok && writeAll(fd, &pkLen, 4);
+  ok = ok && writeAll(fd, pubKey, pubKeyLen);
+  ok = ok && writeAll(fd, &skLen, 4);
+  ok = ok && writeAll(fd, secKey, secKeyLen);
+  ok = ok && fsync(fd) == 0;
+  if (close(fd) != 0)
+    ok = false;
+
+  ok = ok && rename(tmpPath.data(), path) == 0;
+  if (!ok) {
+    vlog.error("Failed to write signing key file %s: %s", path,
+               strerror(errno));
+    unlink(tmpPath.data());
+    return false;
+  }
+
+  syncParentDir(path);
+  return true;
+#endif
 }
 
 std::string PQCKeyStore::computeFingerprint() const
@@ -247,6 +454,12 @@ bool PQCKeyStore::sign(const uint8_t* msg, size_t msgLen,
   OQS_SIG* sig = OQS_SIG_new(oqsName);
   if (!sig)
     return false;
+
+  // OQS_SIG_sign reads exactly length_secret_key bytes from secKey
+  if (secKeyLen != sig->length_secret_key) {
+    OQS_SIG_free(sig);
+    return false;
+  }
 
   *outSig = new uint8_t[sig->length_signature];
   *outSigLen = sig->length_signature;
