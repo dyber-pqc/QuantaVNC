@@ -97,19 +97,19 @@ Clipboard::getClipText() {
 
   // Open the clipboard
   if (!OpenClipboard(getHandle()))
-    return nullptr;
+    return std::string();
 
   // Get the clipboard data
   cliphandle = GetClipboardData(CF_UNICODETEXT);
   if (!cliphandle) {
     CloseClipboard();
-    return nullptr;
+    return std::string();
   }
 
   clipdata = (wchar_t*) GlobalLock(cliphandle);
   if (!clipdata) {
     CloseClipboard();
-    return nullptr;
+    return std::string();
   }
 
   // Convert it to UTF-8
