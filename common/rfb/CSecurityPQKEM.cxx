@@ -29,6 +29,7 @@
 #include <oqs/oqs.h>
 #include <nettle/sha2.h>
 #include <nettle/curve25519.h>
+#include <rdr/NettleCompat.h>
 
 #include <rfb/PQCAlgorithm.h>
 #include <rfb/PQCSignature.h>
@@ -250,7 +251,7 @@ bool CSecurityPQKEM::readServerSignature()
     sha256_update(&ctx, 1, &selectedAlg);
     sha256_update(&ctx, kemPubKeyLen, serverKEMPubKey);
     sha256_update(&ctx, 32, serverX25519Public);
-    sha256_digest(&ctx, 32, msgHash);
+    sha256_digest_n(&ctx, 32, msgHash);
   }
 
   // Verify the signature
@@ -276,7 +277,7 @@ void CSecurityPQKEM::verifyServer()
   struct sha256_ctx ctx;
   sha256_init(&ctx);
   sha256_update(&ctx, serverDSAPubKeyLen, serverDSAPubKey);
-  sha256_digest(&ctx, sizeof(hash), hash);
+  sha256_digest_n(&ctx, sizeof(hash), hash);
 
   // Display first 8 bytes as fingerprint
   uint8_t f[8];
@@ -364,7 +365,7 @@ void CSecurityPQKEM::setCipher()
     sha256_update(&ctx, 1, &selectedAlg);
     const char* label = "QuantaVNC-PQKEM-C2S";
     sha256_update(&ctx, strlen(label), (const uint8_t*)label);
-    sha256_digest(&ctx, 32, c2sKey);
+    sha256_digest_n(&ctx, 32, c2sKey);
   }
 
   // Derive server->client key:
@@ -378,7 +379,7 @@ void CSecurityPQKEM::setCipher()
     sha256_update(&ctx, 1, &selectedAlg);
     const char* label = "QuantaVNC-PQKEM-S2C";
     sha256_update(&ctx, strlen(label), (const uint8_t*)label);
-    sha256_digest(&ctx, 32, s2cKey);
+    sha256_digest_n(&ctx, 32, s2cKey);
   }
 
   // Store session keys
@@ -407,7 +408,7 @@ void CSecurityPQKEM::writeHash()
   sha256_update(&ctx, 32, clientX25519Public);
   sha256_update(&ctx, kemPubKeyLen, serverKEMPubKey);
   sha256_update(&ctx, 32, serverX25519Public);
-  sha256_digest(&ctx, 32, hash);
+  sha256_digest_n(&ctx, 32, hash);
 
   raos->writeBytes(hash, 32);
   raos->flush();
@@ -432,7 +433,7 @@ bool CSecurityPQKEM::readHash()
   sha256_update(&ctx, 32, serverX25519Public);
   sha256_update(&ctx, kemCiphertextLen, kemCiphertext);
   sha256_update(&ctx, 32, clientX25519Public);
-  sha256_digest(&ctx, 32, realHash);
+  sha256_digest_n(&ctx, 32, realHash);
 
   if (memcmp(hash, realHash, 32) != 0)
     throw protocol_error("Hash doesn't match");

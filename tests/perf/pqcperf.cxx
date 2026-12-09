@@ -40,6 +40,7 @@
 #include <nettle/eax.h>
 #include <nettle/aes.h>
 #include <nettle/curve25519.h>
+#include <rdr/NettleCompat.h>
 #endif
 
 #include "util.h"
@@ -255,19 +256,19 @@ static void benchAES256EAX()
   BenchResult encR = benchOp("AES-256-EAX", "encrypt", [&]() {
     EAX_SET_NONCE(&ctx, aes256_encrypt, sizeof(nonce), nonce);
     EAX_ENCRYPT(&ctx, aes256_encrypt, sizeof(plaintext), ciphertext, plaintext);
-    EAX_DIGEST(&ctx, aes256_encrypt, sizeof(tag), tag);
+    EAX_DIGEST_N(&ctx, aes256_encrypt, sizeof(tag), tag);
   });
   double encMBs = (encR.opsPerSec * BLOCK_SIZE) / (1024.0 * 1024.0);
 
   // Decrypt throughput - prepare ciphertext first
   EAX_SET_NONCE(&ctx, aes256_encrypt, sizeof(nonce), nonce);
   EAX_ENCRYPT(&ctx, aes256_encrypt, sizeof(plaintext), ciphertext, plaintext);
-  EAX_DIGEST(&ctx, aes256_encrypt, sizeof(tag), tag);
+  EAX_DIGEST_N(&ctx, aes256_encrypt, sizeof(tag), tag);
 
   BenchResult decR = benchOp("AES-256-EAX", "decrypt", [&]() {
     EAX_SET_NONCE(&ctx, aes256_encrypt, sizeof(nonce), nonce);
     EAX_DECRYPT(&ctx, aes256_encrypt, sizeof(ciphertext), plaintext, ciphertext);
-    EAX_DIGEST(&ctx, aes256_encrypt, sizeof(tag), tag);
+    EAX_DIGEST_N(&ctx, aes256_encrypt, sizeof(tag), tag);
   });
   double decMBs = (decR.opsPerSec * BLOCK_SIZE) / (1024.0 * 1024.0);
 

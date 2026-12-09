@@ -39,6 +39,7 @@
 
 #include <oqs/oqs.h>
 #include <nettle/sha2.h>
+#include <rdr/NettleCompat.h>
 
 #include <core/LogWriter.h>
 
@@ -432,7 +433,7 @@ std::string PQCKeyStore::computeFingerprint() const
   struct sha256_ctx ctx;
   sha256_init(&ctx);
   sha256_update(&ctx, pubKeyLen, pubKey);
-  sha256_digest(&ctx, 32, hash);
+  sha256_digest_n(&ctx, 32, hash);
 
   char hex[97]; // 32 * 3 - 1 + null
   for (int i = 0; i < 32; i++) {

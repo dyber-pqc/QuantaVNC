@@ -26,6 +26,7 @@
 #include <oqs/oqs.h>
 #include <nettle/sha2.h>
 #include <nettle/curve25519.h>
+#include <rdr/NettleCompat.h>
 
 #include <core/LogWriter.h>
 
@@ -297,7 +298,7 @@ void SSecurityPQKEM::sendSignature()
     sha256_update(&ctx, 1, &selectedAlg);
     sha256_update(&ctx, kemPubKeyLen, kemPubKey);
     sha256_update(&ctx, 32, serverX25519Public);
-    sha256_digest(&ctx, 32, msgHash);
+    sha256_digest_n(&ctx, 32, msgHash);
   }
 
   uint8_t* signature = nullptr;
@@ -388,7 +389,7 @@ bool SSecurityPQKEM::readEncapsulation()
     sha256_update(&ctx, 32, serverX25519Public);
     sha256_update(&ctx, ctLen, ciphertext);
     sha256_update(&ctx, 32, clientX25519Public);
-    sha256_digest(&ctx, 32, sessionKey);
+    sha256_digest_n(&ctx, 32, sessionKey);
 
     // Expected client hash
     sha256_init(&ctx);
@@ -397,7 +398,7 @@ bool SSecurityPQKEM::readEncapsulation()
     sha256_update(&ctx, 32, clientX25519Public);
     sha256_update(&ctx, kemPubKeyLen, kemPubKey);
     sha256_update(&ctx, 32, serverX25519Public);
-    sha256_digest(&ctx, 32, sessionKey + 32);
+    sha256_digest_n(&ctx, 32, sessionKey + 32);
   }
 
   delete[] ciphertext;
@@ -422,7 +423,7 @@ void SSecurityPQKEM::setCipher()
     sha256_update(&ctx, 1, &selectedAlg);
     const char* label = "QuantaVNC-PQKEM-C2S";
     sha256_update(&ctx, strlen(label), (const uint8_t*)label);
-    sha256_digest(&ctx, 32, readKey);
+    sha256_digest_n(&ctx, 32, readKey);
   }
 
   // writeKey = SHA-256(kemSharedSecret || ecdhSharedSecret || U8(selectedAlg) || "QuantaVNC-PQKEM-S2C")
@@ -436,7 +437,7 @@ void SSecurityPQKEM::setCipher()
     sha256_update(&ctx, 1, &selectedAlg);
     const char* label = "QuantaVNC-PQKEM-S2C";
     sha256_update(&ctx, strlen(label), (const uint8_t*)label);
-    sha256_digest(&ctx, 32, writeKey);
+    sha256_digest_n(&ctx, 32, writeKey);
   }
 
   rais = new rdr::AESInStream(rawis, readKey, 256);

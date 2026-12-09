@@ -36,6 +36,7 @@
 #include <oqs/oqs.h>
 #include <nettle/sha2.h>
 #include <nettle/curve25519.h>
+#include <rdr/NettleCompat.h>
 
 #include <rfb/PQCAlgorithm.h>
 #include <rfb/PQCSignature.h>
@@ -61,7 +62,7 @@ static void deriveSessionKey(const uint8_t* kemSS, size_t kemSSLen,
   sha256_update(&ctx, 32, ecdhSS);
   sha256_update(&ctx, 1, &selectedAlg);
   sha256_update(&ctx, strlen(label), (const uint8_t*)label);
-  sha256_digest(&ctx, 32, outKey);
+  sha256_digest_n(&ctx, 32, outKey);
 }
 
 // ---------------------------------------------------------------------------
@@ -193,7 +194,7 @@ bool ProtocolContext::serverSignAndWrite(uint8_t dsaAlgId)
     sha256_update(&ctx, 1, &selectedAlg);
     sha256_update(&ctx, kemPubKeyLen, serverKEMPub.data());
     sha256_update(&ctx, 32, serverX25519Pub);
-    sha256_digest(&ctx, 32, msgHash);
+    sha256_digest_n(&ctx, 32, msgHash);
   }
 
   uint8_t* signature = nullptr;
@@ -257,7 +258,7 @@ bool ProtocolContext::clientReadAndEncapsulate()
     sha256_update(&ctx, 1, &negotiatedAlg);
     sha256_update(&ctx, pubKeyLen, svrKEMPub.data());
     sha256_update(&ctx, 32, svrX25519Pub);
-    sha256_digest(&ctx, 32, msgHash);
+    sha256_digest_n(&ctx, 32, msgHash);
   }
 
   if (!rfb::PQCKeyStore::verify(svrDSAAlgId, dsaPubKey.data(), dsaPkLen,
@@ -364,7 +365,7 @@ bool ProtocolContext::verifyTranscriptHashes()
     sha256_update(&ctx, 32, clientX25519Pub);
     sha256_update(&ctx, kemPubKeyLen, serverKEMPub.data());
     sha256_update(&ctx, 32, serverX25519Pub);
-    sha256_digest(&ctx, 32, clientHash);
+    sha256_digest_n(&ctx, 32, clientHash);
   }
 
   // Server hash: SHA-256(selectedAlg || serverKEMPub || serverX25519Pub || ct || clientX25519Pub)
@@ -377,7 +378,7 @@ bool ProtocolContext::verifyTranscriptHashes()
     sha256_update(&ctx, 32, serverX25519Pub);
     sha256_update(&ctx, kemCiphertext.size(), kemCiphertext.data());
     sha256_update(&ctx, 32, clientX25519Pub);
-    sha256_digest(&ctx, 32, serverHash);
+    sha256_digest_n(&ctx, 32, serverHash);
   }
 
   // Hashes should be different from each other (different field ordering)
@@ -499,7 +500,7 @@ TEST(PQCE2E, TamperedSignatureRejected)
     sha256_update(&hashCtx, 1, &ctx.selectedAlg);
     sha256_update(&hashCtx, ctx.kemPubKeyLen, ctx.serverKEMPub.data());
     sha256_update(&hashCtx, 32, ctx.serverX25519Pub);
-    sha256_digest(&hashCtx, 32, msgHash);
+    sha256_digest_n(&hashCtx, 32, msgHash);
   }
 
   uint8_t* signature = nullptr;
@@ -549,7 +550,7 @@ TEST(PQCE2E, WrongSigningKeyRejected)
     sha256_update(&hashCtx, 1, &ctx.selectedAlg);
     sha256_update(&hashCtx, ctx.kemPubKeyLen, ctx.serverKEMPub.data());
     sha256_update(&hashCtx, 32, ctx.serverX25519Pub);
-    sha256_digest(&hashCtx, 32, msgHash);
+    sha256_digest_n(&hashCtx, 32, msgHash);
   }
 
   // Sign with realKey
@@ -715,7 +716,7 @@ TEST(PQCE2E, BidirectionalEncryptedCommunication)
     sha256_update(&sha, 1, &ctx.selectedAlg);
     const char* label = "QuantaVNC-PQKEM-C2S";
     sha256_update(&sha, strlen(label), (const uint8_t*)label);
-    sha256_digest(&sha, 32, verifyC2S);
+    sha256_digest_n(&sha, 32, verifyC2S);
   }
   {
     struct sha256_ctx sha;
@@ -725,7 +726,7 @@ TEST(PQCE2E, BidirectionalEncryptedCommunication)
     sha256_update(&sha, 1, &ctx.selectedAlg);
     const char* label = "QuantaVNC-PQKEM-S2C";
     sha256_update(&sha, strlen(label), (const uint8_t*)label);
-    sha256_digest(&sha, 32, verifyS2C);
+    sha256_digest_n(&sha, 32, verifyS2C);
   }
   EXPECT_EQ(memcmp(ctx.clientC2SKey, verifyC2S, 32), 0)
     << "C2S key should match independent derivation";
@@ -749,7 +750,7 @@ TEST(PQCE2E, EncryptedTranscriptHashExchange)
     sha256_update(&hashCtx, 32, ctx.clientX25519Pub);
     sha256_update(&hashCtx, ctx.kemPubKeyLen, ctx.serverKEMPub.data());
     sha256_update(&hashCtx, 32, ctx.serverX25519Pub);
-    sha256_digest(&hashCtx, 32, clientHash);
+    sha256_digest_n(&hashCtx, 32, clientHash);
   }
 
   // Compute server transcript hash
@@ -762,7 +763,7 @@ TEST(PQCE2E, EncryptedTranscriptHashExchange)
     sha256_update(&hashCtx, 32, ctx.serverX25519Pub);
     sha256_update(&hashCtx, ctx.kemCiphertext.size(), ctx.kemCiphertext.data());
     sha256_update(&hashCtx, 32, ctx.clientX25519Pub);
-    sha256_digest(&hashCtx, 32, serverHash);
+    sha256_digest_n(&hashCtx, 32, serverHash);
   }
 
   // Client and server hashes MUST differ (anti-reflection attack)
@@ -808,7 +809,7 @@ TEST(PQCE2E, FullProtocolWithCredentials)
     sha256_update(&h, 32, ctx.clientX25519Pub);
     sha256_update(&h, ctx.kemPubKeyLen, ctx.serverKEMPub.data());
     sha256_update(&h, 32, ctx.serverX25519Pub);
-    sha256_digest(&h, 32, clientHash);
+    sha256_digest_n(&h, 32, clientHash);
   }
   {
     struct sha256_ctx h;
@@ -818,7 +819,7 @@ TEST(PQCE2E, FullProtocolWithCredentials)
     sha256_update(&h, 32, ctx.serverX25519Pub);
     sha256_update(&h, ctx.kemCiphertext.size(), ctx.kemCiphertext.data());
     sha256_update(&h, 32, ctx.clientX25519Pub);
-    sha256_digest(&h, 32, serverHash);
+    sha256_digest_n(&h, 32, serverHash);
   }
   EXPECT_NE(memcmp(clientHash, serverHash, 32), 0);
 
@@ -931,7 +932,7 @@ TEST(PQCE2E, LargePayloadThroughEncryptedChannel)
   sha256_update(&sha, 1, &ctx.selectedAlg);
   const char* label = "QuantaVNC-PQKEM-C2S";
   sha256_update(&sha, strlen(label), (const uint8_t*)label);
-  sha256_digest(&sha, 32, verifyKey);
+  sha256_digest_n(&sha, 32, verifyKey);
   EXPECT_EQ(memcmp(ctx.clientC2SKey, verifyKey, 32), 0)
     << "Key derivation must be deterministic and reproducible";
 }

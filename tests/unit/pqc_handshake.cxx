@@ -26,6 +26,7 @@
 #include <oqs/oqs.h>
 #include <nettle/sha2.h>
 #include <nettle/curve25519.h>
+#include <rdr/NettleCompat.h>
 
 #include <rfb/PQCAlgorithm.h>
 #include <rfb/PQCSignature.h>
@@ -51,7 +52,7 @@ static void deriveKey(const uint8_t* kemSS, size_t kemSSLen,
   sha256_update(&ctx, 32, ecdhSS);
   sha256_update(&ctx, 1, &selectedAlg);
   sha256_update(&ctx, strlen(label), (const uint8_t*)label);
-  sha256_digest(&ctx, 32, outKey);
+  sha256_digest_n(&ctx, 32, outKey);
 }
 
 // Helper: compute transcript hash (client-side ordering)
@@ -69,7 +70,7 @@ static void computeClientHash(uint8_t selectedAlg,
   sha256_update(&ctx, 32, clientX25519Pub);
   sha256_update(&ctx, kemPubLen, serverKEMPub);
   sha256_update(&ctx, 32, serverX25519Pub);
-  sha256_digest(&ctx, 32, outHash);
+  sha256_digest_n(&ctx, 32, outHash);
 }
 
 // Helper: compute transcript hash (server-side ordering)
@@ -87,7 +88,7 @@ static void computeServerHash(uint8_t selectedAlg,
   sha256_update(&ctx, 32, serverX25519Pub);
   sha256_update(&ctx, ctLen, ct);
   sha256_update(&ctx, 32, clientX25519Pub);
-  sha256_digest(&ctx, 32, outHash);
+  sha256_digest_n(&ctx, 32, outHash);
 }
 
 // Test: Full ML-KEM + X25519 hybrid key exchange produces same shared secrets
@@ -199,7 +200,7 @@ TEST(PQCHandshake, MLDSASignatureOverKeyMaterial)
     sha256_update(&ctx, 1, &selectedAlg);
     sha256_update(&ctx, sizeof(fakePubKey), fakePubKey);
     sha256_update(&ctx, 32, fakeX25519);
-    sha256_digest(&ctx, 32, msgHash);
+    sha256_digest_n(&ctx, 32, msgHash);
   }
 
   // Server signs
