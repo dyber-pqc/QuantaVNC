@@ -359,11 +359,13 @@ void H264WinDecoderContext::ParseSPS(const uint8_t* buffer, int length)
 #define SKIP_UE() do { \
     unsigned var;      \
     GET_UE(var);       \
+    (void)var;         \
 } while (0)
 
 #define SKIP_BITS(bits) do { \
     unsigned var;            \
     GET_BITS(bits, var);     \
+    (void)var;               \
 } while (0)
 
     // check for NAL header
@@ -391,6 +393,7 @@ void H264WinDecoderContext::ParseSPS(const uint8_t* buffer, int length)
     SKIP_BITS(2); // reserved_zero_2bits
     SKIP_BITS(8); // level_idc
     GET_UE(seq_parameter_set_id);
+    (void)seq_parameter_set_id;
 
     unsigned chroma_format_idc = 1;
     if (profile_idc == 100 || profile_idc == 110 ||
@@ -427,6 +430,7 @@ void H264WinDecoderContext::ParseSPS(const uint8_t* buffer, int length)
 
     unsigned log2_max_frame_num_minus4;
     GET_UE(log2_max_frame_num_minus4); // log2_max_frame_num_minus4
+    (void)log2_max_frame_num_minus4;
     unsigned pic_order_cnt_type;
     GET_UE(pic_order_cnt_type);
     if (pic_order_cnt_type == 0)

@@ -32,7 +32,7 @@ jobs:
 
       - name: Build and install liboqs
         run: |
-          git clone --depth 1 --branch main https://github.com/open-quantum-safe/liboqs.git /tmp/liboqs
+          bash .github/scripts/fetch-liboqs.sh /tmp/liboqs
           cd /tmp/liboqs && mkdir build && cd build
           cmake -GNinja \
             -DCMAKE_INSTALL_PREFIX=/usr \
