@@ -243,14 +243,6 @@ core::StringParameter
   via("via", "Gateway to tunnel via", "");
 #endif
 
-#ifdef HAVE_LIBOQS
-core::StringParameter
-  pqcMode("PQCMode",
-          "Post-quantum cryptography mode: required (PQC only), "
-          "preferred (PQC first, classical fallback), off (no PQC)",
-          "preferred");
-#endif
-
 static const char* IDENTIFIER_STRING = "QuantaVNC Configuration file Version 1.0";
 
 /*
@@ -265,7 +257,7 @@ static core::VoidParameter* parameterArray[] = {
 #endif // HAVE_GNUTLS
   &rfb::SecurityClient::secTypes,
 #ifdef HAVE_LIBOQS
-  &pqcMode,
+  &rfb::SecurityClient::pqcMode,
 #endif
   /* Misc. */
   &reconnectOnError,

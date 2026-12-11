@@ -103,7 +103,7 @@ TEST(PQCCertificate, PQGroupConsistentWithPriorityString)
   if (available) {
     // When PQ groups are available the priority string must
     // reference the PQ group.
-    EXPECT_NE(prio.find("X25519MLKEM768"), std::string::npos)
+    EXPECT_NE(prio.find("GROUP-X25519-MLKEM768"), std::string::npos)
         << "PQ group available but priority string does not reference it";
   } else {
     // When not available, the string should be plain NORMAL.

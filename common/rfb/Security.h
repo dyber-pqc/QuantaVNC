@@ -122,6 +122,13 @@ namespace rfb {
     /* Output char* is stored in static array */
     char *ToString(void);
 
+    /* Is this one of QuantaVNC's post-quantum types (PQKEM*, PQTLS*,
+     * PQX509*)? */
+    static bool isPQCType(uint32_t secType);
+
+    /* Is this one of the standard VeNCrypt TLS types (TLS*, X509*)? */
+    static bool isTLSType(uint32_t secType);
+
 #ifdef HAVE_GNUTLS
     static core::StringParameter GnuTLSPriority;
 #endif

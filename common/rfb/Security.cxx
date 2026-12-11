@@ -101,6 +101,17 @@ void Security::EnableSecType(uint32_t secType)
   enabledSecTypes.push_back(secType);
 }
 
+bool Security::isPQCType(uint32_t secType)
+{
+  return (secType >= secTypePQKEMNone && secType <= secTypePQKEMPlain) ||
+         (secType >= secTypePQTLSNone && secType <= secTypePQX509Plain);
+}
+
+bool Security::isTLSType(uint32_t secType)
+{
+  return secType >= secTypeTLSNone && secType <= secTypeX509Plain;
+}
+
 bool Security::IsSupported(uint32_t secType)
 {
   if (std::find(enabledSecTypes.begin(), enabledSecTypes.end(),

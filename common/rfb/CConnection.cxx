@@ -27,6 +27,7 @@
 
 #include <algorithm>
 
+#include <core/Configuration.h>
 #include <core/LogWriter.h>
 #include <core/string.h>
 
@@ -223,6 +224,14 @@ bool CConnection::processSecurityTypesMsg()
   vlog.debug("Processing security types message");
 
   int secType = secTypeInvalid;
+
+  // Only once: the message may take more than one call to arrive
+  if (!pqcModeApplied) {
+    security.applyPQCMode(SecurityClient::pqcMode);
+    pqcModeApplied = true;
+    vlog.debug("PQCMode %s: security types %s",
+               (const char*)SecurityClient::pqcMode, security.ToString());
+  }
 
   std::list<uint8_t> secTypes;
   secTypes = security.GetEnabledSecTypes();

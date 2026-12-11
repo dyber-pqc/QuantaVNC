@@ -95,8 +95,7 @@ core::EnumListParameter SecurityServer::secTypes
 
 bool SecurityServer::isPQCType(uint32_t secType)
 {
-  return (secType >= secTypePQKEMNone && secType <= secTypePQKEMPlain) ||
-         (secType >= secTypePQTLSNone && secType <= secTypePQX509Plain);
+  return Security::isPQCType(secType);
 }
 
 const std::list<uint32_t> SecurityServer::GetEnabledExtSecTypes()

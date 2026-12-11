@@ -286,6 +286,10 @@ namespace rfb {
     CSecurity *csecurity;
     SecurityClient security;
 
+  private:
+    // PQCMode applied to security (done before negotiating the type)
+    bool pqcModeApplied = false;
+
   protected:
     void setState(stateEnum s) { state_ = s; }
 

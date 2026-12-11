@@ -30,6 +30,7 @@
 #include <core/LogWriter.h>
 
 #include <rfb/PQCCertificate.h>
+#include <rfb/PQTLS.h>
 
 #include <gnutls/crypto.h>
 #include <gnutls/x509.h>
@@ -45,20 +46,11 @@ static core::LogWriter vlog("PQCCert");
 
 bool PQCCertificate::isPQGroupAvailable()
 {
-  // gnutls_group_get_id() returns GNUTLS_GROUP_INVALID (0) when the
-  // name is not recognised by the linked library.  We probe for the
-  // hybrid X25519+ML-KEM-768 group that GnuTLS >= 3.8.8 exposes.
-  // The name used by GnuTLS is "X25519MLKEM768" (without hyphens).
-  gnutls_group_t grp = gnutls_group_get_id("X25519MLKEM768");
-  if (grp != 0) {
-    vlog.debug("PQ group X25519MLKEM768 detected (id=%d)", (int)grp);
-    return true;
-  }
-
-  // Also try the hyphenated variant some builds may use.
-  grp = gnutls_group_get_id("X25519-MLKEM768");
-  if (grp != 0) {
-    vlog.debug("PQ group X25519-MLKEM768 detected (id=%d)", (int)grp);
+  // GnuTLS names the hybrid X25519 + ML-KEM-768 group "X25519-MLKEM768"
+  // (priority keyword GROUP-X25519-MLKEM768). It knows the name from
+  // 3.8.8, but can only use it with ML-KEM support (leancrypto).
+  if (pqtls::isGroupSupported("X25519-MLKEM768")) {
+    vlog.debug("PQ group X25519-MLKEM768 supported");
     return true;
   }
 
@@ -76,7 +68,7 @@ std::string PQCCertificate::getPQPriorityString()
     // Prefer the PQ hybrid group, then fall back to classical curves.
     // The "-GROUP-ALL" removes the default group list so we control
     // the exact preference order.
-    return "NORMAL:-GROUP-ALL:+GROUP-X25519MLKEM768"
+    return "NORMAL:-GROUP-ALL:+GROUP-X25519-MLKEM768"
            ":+GROUP-X25519:+GROUP-SECP256R1";
   }
 

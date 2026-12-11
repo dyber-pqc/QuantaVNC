@@ -83,10 +83,6 @@ extern core::BoolParameter reconnectOnError;
 extern core::StringParameter via;
 #endif
 
-#ifdef HAVE_LIBOQS
-extern core::StringParameter pqcMode;
-#endif
-
 void saveViewerParameters(const char *filename, const char *servername=nullptr);
 char* loadViewerParameters(const char *filename);
 

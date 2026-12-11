@@ -31,18 +31,34 @@ namespace rfb {
 
   class SecurityClient : public Security {
   public:
-    SecurityClient(void) : Security(secTypes) {}
+    /* Takes the enabled types from SecurityTypes. CConnection then
+     * filters them with applyPQCMode(pqcMode) before negotiating. */
+    SecurityClient(void) : Security(secTypes), pqKexRequired_(false) {}
 
     /* Create client side CSecurity class instance */
     CSecurity* GetCSecurity(CConnection* cc, uint32_t secType);
 
-    /* Override to apply PQCMode filtering */
     const std::list<uint32_t> GetEnabledExtSecTypes(void);
 
-    /* Apply PQC mode filtering based on the pqcMode parameter */
+    /* Filter the enabled types by a PQCMode value:
+     * - "preferred": no change; the server's order decides.
+     * - "required": only post-quantum key exchange. The PQ types, and
+     *   the standard TLS and X509 types restricted to TLS 1.3 with a
+     *   hybrid ML-KEM group (pqKexRequired()). Everything else
+     *   (None, VncAuth, Plain, RA2*, DH, MSLogonII) is disabled.
+     * - "off": the PQ types are disabled.
+     * Throws std::invalid_argument for any other value. */
     void applyPQCMode(const char* mode);
 
+    /* Whether the TLS and X509 types must use post-quantum key exchange
+     * (PQCMode=required) */
+    bool pqKexRequired() const { return pqKexRequired_; }
+
     static core::EnumListParameter secTypes;
+    static core::StringParameter pqcMode;
+
+  private:
+    bool pqKexRequired_;
   };
 
 }

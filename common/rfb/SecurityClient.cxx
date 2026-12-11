@@ -28,6 +28,7 @@
 #include <stdexcept>
 
 #include <core/Configuration.h>
+#include <core/string.h>
 
 #include <rfb/CSecurityNone.h>
 #include <rfb/CSecurityStack.h>
@@ -36,7 +37,6 @@
 #include <rfb/CSecurityPlain.h>
 #include <rfb/Security.h>
 #include <rfb/SecurityClient.h>
-#include <rfb/SecurityServer.h>
 #ifdef HAVE_GNUTLS
 #include <rfb/CSecurityTLS.h>
 #endif
@@ -96,6 +96,14 @@ core::EnumListParameter SecurityClient::secTypes
 #endif
  });
 
+core::StringParameter SecurityClient::pqcMode
+("PQCMode",
+ "Post-quantum key exchange policy: required (only post-quantum key "
+ "exchange: the PQ security types, and the TLS and X509 types limited "
+ "to TLS 1.3 with a hybrid ML-KEM group), preferred (whatever the "
+ "server prefers among the enabled types), off (no PQ security types)",
+ "preferred");
+
 const std::list<uint32_t> SecurityClient::GetEnabledExtSecTypes()
 {
   std::list<uint32_t> types = Security::GetEnabledExtSecTypes();
@@ -104,31 +112,38 @@ const std::list<uint32_t> SecurityClient::GetEnabledExtSecTypes()
 
 void SecurityClient::applyPQCMode(const char* mode)
 {
-  if (strcasecmp(mode, "required") == 0) {
-    // Remove all non-PQC types
-    std::list<uint32_t> enabled;
-    for (auto t : Security::GetEnabledExtSecTypes()) {
-      if (SecurityServer::isPQCType(t))
-        enabled.push_back(t);
-    }
-    // Also keep VeNCrypt wrapper in basic types
-    SetSecTypes(enabled);
-    // Re-enable VeNCrypt since PQC types are VeNCrypt subtypes
-    EnableSecType(secTypeVeNCrypt);
+  std::list<uint32_t> types;
+  bool required;
+
+  if (strcasecmp(mode, "preferred") == 0) {
+    pqKexRequired_ = false;
+    return;
+  } else if (strcasecmp(mode, "required") == 0) {
+    required = true;
   } else if (strcasecmp(mode, "off") == 0) {
-    // Remove all PQC types
-    std::list<uint32_t> enabled;
-    for (auto t : Security::GetEnabledExtSecTypes()) {
-      if (!SecurityServer::isPQCType(t))
-        enabled.push_back(t);
-    }
-    // Keep basic types too
-    auto basic = GetEnabledSecTypes();
-    for (auto t : basic)
-      enabled.push_back(t);
-    SetSecTypes(enabled);
+    required = false;
+  } else {
+    throw std::invalid_argument(core::format(
+      "Invalid PQCMode \"%s\": use required, preferred or off", mode));
   }
-  // "preferred" = no change (PQC types are in the list alongside classical)
+
+  // Security::GetEnabledExtSecTypes() is every enabled type, in order,
+  // except VeNCrypt itself, which GetEnabledSecTypes() adds back as
+  // long as a VeNCrypt subtype is left
+  for (uint32_t type : Security::GetEnabledExtSecTypes()) {
+    bool keep;
+
+    if (required)
+      keep = isPQCType(type) || isTLSType(type);
+    else
+      keep = !isPQCType(type);
+
+    if (keep)
+      types.push_back(type);
+  }
+
+  SetSecTypes(types);
+  pqKexRequired_ = required;
 }
 
 CSecurity* SecurityClient::GetCSecurity(CConnection* cc, uint32_t secType)
@@ -144,25 +159,25 @@ CSecurity* SecurityClient::GetCSecurity(CConnection* cc, uint32_t secType)
 #ifdef HAVE_GNUTLS
   case secTypeTLSNone:
     return new CSecurityStack(cc, secTypeTLSNone,
-                              new CSecurityTLS(cc, true));
+                              new CSecurityTLS(cc, true, pqKexRequired_));
   case secTypeTLSVnc:
     return new CSecurityStack(cc, secTypeTLSVnc,
-                              new CSecurityTLS(cc, true),
+                              new CSecurityTLS(cc, true, pqKexRequired_),
                               new CSecurityVncAuth(cc));
   case secTypeTLSPlain:
     return new CSecurityStack(cc, secTypeTLSPlain,
-                              new CSecurityTLS(cc, true),
+                              new CSecurityTLS(cc, true, pqKexRequired_),
                               new CSecurityPlain(cc));
   case secTypeX509None:
     return new CSecurityStack(cc, secTypeX509None,
-                              new CSecurityTLS(cc, false));
+                              new CSecurityTLS(cc, false, pqKexRequired_));
   case secTypeX509Vnc:
     return new CSecurityStack(cc, secTypeX509Vnc,
-                              new CSecurityTLS(cc, false),
+                              new CSecurityTLS(cc, false, pqKexRequired_),
                               new CSecurityVncAuth(cc));
   case secTypeX509Plain:
     return new CSecurityStack(cc, secTypeX509Plain,
-                              new CSecurityTLS(cc, false),
+                              new CSecurityTLS(cc, false, pqKexRequired_),
                               new CSecurityPlain(cc));
 #endif
 #ifdef HAVE_NETTLE

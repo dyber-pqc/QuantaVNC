@@ -316,7 +316,7 @@ void OptionsDialog::loadOptions(void)
 
 #ifdef HAVE_LIBOQS
   {
-    const char* mode = pqcMode;
+    const char* mode = rfb::SecurityClient::pqcMode;
     if (strcasecmp(mode, "required") == 0)
       pqcModeChoice->value(1);
     else if (strcasecmp(mode, "off") == 0)
@@ -482,7 +482,7 @@ void OptionsDialog::storeOptions(void)
     static const char* modes[] = { "preferred", "required", "off" };
     int idx = pqcModeChoice->value();
     if (idx >= 0 && idx < 3)
-      pqcMode.setParam(modes[idx]);
+      rfb::SecurityClient::pqcMode.setParam(modes[idx]);
   }
 #endif
 #endif

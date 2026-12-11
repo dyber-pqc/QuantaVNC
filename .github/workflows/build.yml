@@ -80,6 +80,114 @@ jobs:
           report_paths: build/tests/unit/test-results.xml
           check_name: "Unit tests (Linux)"
 
+  # The same build against GnuTLS 3.8.14 with leancrypto, which has the
+  # hybrid ML-KEM groups that Ubuntu's GnuTLS 3.8.3 lacks, so that the
+  # PQTLS/PQX509 types and PQCMode=required really negotiate them.
+  # QUANTAVNC_EXPECT_PQ_TLS turns the tests that need those groups from
+  # skipped into failed.
+  build-linux-pqtls:
+    name: build-linux (GnuTLS 3.8.14 + leancrypto)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      VERBOSE: 1
+      PQTLS_PREFIX: /opt/pqtls
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          # No libgnutls28-dev or nettle-dev: GnuTLS and nettle come
+          # from $PQTLS_PREFIX
+          sudo apt-get install -y libfltk1.3-dev fluid gettext appstream
+          sudo apt-get install -y libpixman-1-dev libjpeg-turbo8-dev libgmp-dev
+          sudo apt-get install -y libxtst-dev libxdamage-dev libxfixes-dev libxrandr-dev libpam-dev
+          sudo apt-get install -y uuid-dev libglib2.0-dev libpipewire-0.3-dev
+          sudo apt-get install -y libwayland-dev libxkbcommon-dev
+          sudo apt-get install -y libgtest-dev cmake ninja-build meson pkg-config m4 curl
+          sudo apt-get install -y libtasn1-6-dev zlib1g-dev
+          sudo mkdir -p "$PQTLS_PREFIX"
+          sudo chown "$(id -u):$(id -g)" "$PQTLS_PREFIX"
+      - name: Restore post-quantum GnuTLS
+        id: pqtls-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.PQTLS_PREFIX }}
+          key: pqtls-ubuntu-24.04-${{ hashFiles('.github/scripts/build-pqtls.sh') }}
+      - name: Build nettle, leancrypto and GnuTLS 3.8.14
+        if: steps.pqtls-cache.outputs.cache-hit != 'true'
+        run: bash .github/scripts/build-pqtls.sh "$PQTLS_PREFIX" "$RUNNER_TEMP/pqtls"
+      - name: Save post-quantum GnuTLS
+        if: steps.pqtls-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.PQTLS_PREFIX }}
+          key: pqtls-ubuntu-24.04-${{ hashFiles('.github/scripts/build-pqtls.sh') }}
+      - name: Show GnuTLS hybrid groups
+        run: |
+          "$PQTLS_PREFIX/bin/gnutls-cli" --version | head -1
+          "$PQTLS_PREFIX/bin/gnutls-cli" --list | grep MLKEM
+      - name: Build and install liboqs
+        run: |
+          bash .github/scripts/fetch-liboqs.sh /tmp/liboqs
+          cd /tmp/liboqs && mkdir build && cd build
+          cmake -GNinja \
+            -DCMAKE_INSTALL_PREFIX=/usr \
+            -DBUILD_SHARED_LIBS=ON \
+            -DOQS_BUILD_ONLY_LIB=ON ..
+          ninja
+          sudo ninja install
+          sudo ldconfig
+      - name: Configure
+        run: |
+          PKG_CONFIG_PATH="$PQTLS_PREFIX/lib/pkgconfig" cmake -GNinja \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_PREFIX_PATH="$PQTLS_PREFIX" \
+            -DCMAKE_BUILD_RPATH="$PQTLS_PREFIX/lib" \
+            -DENABLE_NLS=OFF \
+            -DENABLE_H264=OFF \
+            -DENABLE_GNUTLS=ON \
+            -DENABLE_NETTLE=ON \
+            -DENABLE_PQC=ON \
+            -DBUILD_VIEWER=ON \
+            -S . -B build
+      - name: Build
+        run: ninja -C build
+      - name: Check that the build uses GnuTLS 3.8.14
+        run: |
+          grep -E '^GNUTLS_(INCLUDE_DIR|LIBRARY)' build/CMakeCache.txt
+          for bin in build/vncviewer/vncviewer build/tests/unit/pqtls; do
+            ldd "$bin" | grep -E 'gnutls|nettle|hogweed'
+            ldd "$bin" | grep -q "$PQTLS_PREFIX/lib/libgnutls.so"
+          done
+      - name: Check that the viewer does not link the server's security code
+        run: |
+          # It would register the server's SecurityTypes and PQCMode,
+          # and -SecurityTypes/-PQCMode could set those instead
+          if nm -C build/vncviewer/vncviewer | grep -E 'rfb::(SecurityServer|SSecurity)'; then
+            echo "vncviewer links SecurityServer/SSecurity" >&2
+            exit 1
+          fi
+      - name: Test
+        env:
+          QUANTAVNC_EXPECT_PQ_TLS: 1
+        run: ctest --test-dir build/tests/unit/ --output-on-failure --output-junit test-results.xml
+      - name: Show the PQ TLS test output
+        if: always()
+        run: build/tests/unit/pqtls || true
+      - name: Upload test results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results-linux-pqtls
+          path: build/tests/unit/test-results.xml
+      - name: Test report
+        uses: mikepenz/action-junit-report@v4
+        if: always()
+        with:
+          report_paths: build/tests/unit/test-results.xml
+          check_name: "Unit tests (Linux, GnuTLS 3.8.14)"
+
   build-windows:
     runs-on: windows-latest
     timeout-minutes: 30

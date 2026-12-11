@@ -108,10 +108,18 @@ The algorithm ID is cryptographically bound into both the key derivation and the
 Both the server and client support a `PQCMode` parameter with three values:
 
 - **preferred** (default): PQC security types are offered/accepted first, with classical types as fallback
-- **required**: Only PQC security types are accepted; connections fail if PQC is unavailable
+- **required**: only post-quantum key exchange; connections fail if it is unavailable
 - **off**: PQC security types are disabled; only classical types are used
 
 The fallback cascade is: **PQKEM** (direct PQC) -> **PQTLS/PQX509** (TLS with PQ groups) -> **TLS** (classical) -> **VncAuth** (no encryption). Setting `PQCMode=required` on either side enforces PQC-only connections.
+
+The server offers only the PQ types when `PQCMode=required`. The viewer applies its `PQCMode` to its `SecurityTypes` before negotiating:
+
+- **required**: keeps the PQ types (PQKEM\*, PQTLS\*, PQX509\*) and the standard TLS\* and X509\* types, but limits the latter to TLS 1.3 with a hybrid ML-KEM group, exactly like the PQTLS/PQX509 types (see below). This is how the viewer reaches servers that only offer the standard types, such as QEMU with `require-pq-kex=on`. None, VncAuth, Plain, RA2\*, DH and MSLogonII are disabled. If nothing is left, the connection fails with "No matching security types".
+- **off**: removes the PQ types.
+- **preferred**: changes nothing; the server's order decides. In builds with liboqs the standard TLS\* and X509\* types still put X25519-MLKEM768 first among their groups when the GnuTLS library supports it, and fall back to classical groups.
+
+Any other value makes the connection fail.
 
 ### Key Derivation
 
@@ -134,8 +142,14 @@ Each key derivation produces a 256-bit key used for AES-256-EAX authenticated en
 
 The PQTLS and PQX509 security types use GnuTLS with post-quantum key exchange groups. Rather than implementing PQC within the RFB protocol, they configure TLS to use hybrid ML-KEM + ECDH key exchange groups, providing PQC protection through the standard TLS 1.3 handshake.
 
-- **PQTLS**: Anonymous TLS with PQ groups (no certificate verification)
+- **PQTLS**: unauthenticated TLS with PQ groups (no certificate verification)
 - **PQX509**: TLS with PQ groups and X.509 certificate verification
+
+Both sides restrict these types to TLS 1.3 and the hybrid groups X25519-MLKEM768, SECP256R1-MLKEM768 and SECP384R1-MLKEM1024 (never pure ML-KEM), on top of `GnuTLSPriority` if one is set. After the handshake each side checks the negotiated group and closes the connection, with an `insufficient_security` alert, unless it is one of those hybrids. A GnuTLS library without ML-KEM (before 3.8.9, or built without leancrypto, such as Ubuntu 24.04's 3.8.3) cannot use these types at all.
+
+TLS 1.3 has no anonymous key exchange, so PQTLS uses TLS 1.3 with an ephemeral, self-signed ECDSA certificate that the server creates once, on first use, and the viewer does not verify, instead of anonymous TLS. Like anonymous TLS, this does not authenticate the server. Versions before this change negotiated anonymous TLS 1.2 for PQTLS, with a classical key exchange, so PQTLS connections between them and this version fail.
+
+A custom `GnuTLSPriority` is extended, never replaced: the opportunistic X25519-MLKEM768 group of the standard types, and the TLS 1.3 and hybrid group restriction of the PQ types, are appended to it.
 
 These types benefit from the maturity of TLS implementations while gaining post-quantum security.
 
